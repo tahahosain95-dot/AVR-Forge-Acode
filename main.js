@@ -215,19 +215,22 @@
 
   async function copyBundledToolchainToTerminal() {
     const filesDir = String(await getTerminalFilesDir()).replace(/\/$/, "");
-    // Acode stores Terminal Public at getFilesDir()/public. Create it when absent.
+    // getFilesDir() can already point to Terminal's /public directory.
     const filesDirUrl = filesDir.startsWith("file:") ? filesDir : "file://" + filesDir;
-    const rootDir = acode.fsOperation(filesDirUrl);
-    if (!rootDir) throw new Error("مسیر داخلی ترمینال Acode قابل دسترسی نیست: " + filesDirUrl);
-    if (!(await rootDir.exists())) throw new Error("پوشه داخلی ترمینال Acode پیدا نشد: " + filesDirUrl);
-    let publicUrl = filesDirUrl + "/public";
+    const isPublicPath = /\/public$/i.test(filesDirUrl);
+    let publicUrl = isPublicPath ? filesDirUrl : filesDirUrl + "/public";
     let publicDir = acode.fsOperation(publicUrl);
     if (!publicDir) throw new Error("مسیر Public ترمینال Acode قابل دسترسی نیست: " + publicUrl);
     if (!(await publicDir.exists())) {
+      if (isPublicPath) {
+        throw new Error("پوشه Public اعلام‌شده توسط ترمینال پیدا نشد: " + publicUrl);
+      }
+      const rootDir = acode.fsOperation(filesDirUrl);
+      if (!rootDir || !(await rootDir.exists())) throw new Error("پوشه فایل‌های ترمینال پیدا نشد: " + filesDirUrl);
       const createdPublicUrl = await rootDir.createDirectory("public");
       if (createdPublicUrl) publicUrl = createdPublicUrl;
       publicDir = acode.fsOperation(publicUrl);
-      if (!publicDir || !(await publicDir.exists())) throw new Error("ساخت پوشه Public ترمینال Acode ناموفق بود: " + publicUrl);
+      if (!publicDir || !(await publicDir.exists())) throw new Error("ساخت پوشه Public ترمینال ناموفق بود: " + publicUrl);
     }
     let targetUrl = publicUrl.replace(/\/$/, "") + "/avr-forge-toolchain";
     let targetDir = acode.fsOperation(targetUrl);
