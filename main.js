@@ -214,48 +214,73 @@
   }
 
   async function copyBundledToolchainToTerminal() {
-    const filesDir = String(await getTerminalFilesDir()).replace(/\/$/, "");
-    // getFilesDir() can already point to Terminal's /public directory.
+    // Resolve Terminal's files directory. Some Acode builds already return the /public path.
+    const filesDir = String(await getTerminalFilesDir()).replace(/\/+$/, "");
     const filesDirUrl = filesDir.startsWith("file:") ? filesDir : "file://" + filesDir;
-    const isPublicPath = /\/public$/i.test(filesDirUrl);
-    let publicUrl = isPublicPath ? filesDirUrl : filesDirUrl + "/public";
+    const isPublicDirectory = filesDirUrl.toLowerCase().endsWith("/public");
+
+    let publicUrl = isPublicDirectory ? filesDirUrl : filesDirUrl + "/public";
     let publicDir = acode.fsOperation(publicUrl);
-    if (!publicDir) throw new Error("مسیر Public ترمینال Acode قابل دسترسی نیست: " + publicUrl);
+    if (!publicDir) throw new Error("Acode cannot open Terminal Public: " + publicUrl);
+
     if (!(await publicDir.exists())) {
-      if (isPublicPath) {
-        throw new Error("پوشه Public اعلام‌شده توسط ترمینال پیدا نشد: " + publicUrl);
+      if (isPublicDirectory) throw new Error("Terminal Public directory does not exist: " + publicUrl);
+      const parentDir = acode.fsOperation(filesDirUrl);
+      if (!parentDir || !(await parentDir.exists())) throw new Error("Terminal files directory does not exist: " + filesDirUrl);
+      try {
+        publicUrl = await parentDir.createDirectory("public");
+      } catch (error) {
+        const retryDir = acode.fsOperation(publicUrl);
+        if (!retryDir || !(await retryDir.exists())) throw error;
       }
-      const rootDir = acode.fsOperation(filesDirUrl);
-      if (!rootDir || !(await rootDir.exists())) throw new Error("پوشه فایل‌های ترمینال پیدا نشد: " + filesDirUrl);
-      const createdPublicUrl = await rootDir.createDirectory("public");
-      if (createdPublicUrl) publicUrl = createdPublicUrl;
       publicDir = acode.fsOperation(publicUrl);
-      if (!publicDir || !(await publicDir.exists())) throw new Error("ساخت پوشه Public ترمینال ناموفق بود: " + publicUrl);
+      if (!publicDir || !(await publicDir.exists())) throw new Error("Could not create Terminal Public: " + publicUrl);
     }
-    let targetUrl = publicUrl.replace(/\/$/, "") + "/avr-forge-toolchain";
+
+    let targetUrl = publicUrl.replace(/\/+$/, "") + "/avr-forge-toolchain";
     let targetDir = acode.fsOperation(targetUrl);
-    if (!targetDir) throw new Error("مسیر پوشه ابزارها قابل دسترسی نیست: " + targetUrl);
+    if (!targetDir) throw new Error("Acode cannot open destination: " + targetUrl);
     if (!(await targetDir.exists())) {
-      const createdUrl = await publicDir.createDirectory("avr-forge-toolchain");
-      if (createdUrl) targetUrl = createdUrl;
+      try {
+        targetUrl = await publicDir.createDirectory("avr-forge-toolchain");
+      } catch (error) {
+        const retryDir = acode.fsOperation(targetUrl);
+        if (!retryDir || !(await retryDir.exists())) throw error;
+      }
       targetDir = acode.fsOperation(targetUrl);
-      if (!targetDir || !(await targetDir.exists())) throw new Error("ساخت پوشه ابزارهای AVR ناموفق بود: " + targetUrl);
+      if (!targetDir || !(await targetDir.exists())) throw new Error("Could not create destination: " + targetUrl);
     }
-    const assetBase = pluginBaseUrl + "assets/toolchain/aarch64/";
+
+    const assetBase = pluginBaseUrl.replace(/\/+$/, "") + "/assets/toolchain/aarch64/";
     const response = await fetch(assetBase + "packages.json");
-    if (!response.ok) throw new Error("فهرست بسته‌های آفلاین packages.json در assets افزونه پیدا نشد.");
+    if (!response.ok) throw new Error("Cannot read packages.json (HTTP " + response.status + "): " + assetBase);
     const manifest = await response.json();
-    if (!manifest || !Array.isArray(manifest.packages) || !manifest.packages.length) throw new Error("فهرست packages.json خالی یا نامعتبر است.");
-    const packageFiles = Array.from(new Set(manifest.packages));
-    for (const filename of packageFiles) {
-      if (typeof filename !== "string" || !/^[a-zA-Z0-9._+~-]+\.apk$/.test(filename)) throw new Error("نام APK نامعتبر: " + String(filename));
-      const fileResponse = await fetch(assetBase + filename);
-      if (!fileResponse.ok) throw new Error("APK در assets افزونه پیدا نشد: " + filename);
-      const data = await fileResponse.arrayBuffer();
-      if (!data || data.byteLength < 100) throw new Error("APK ناقص یا خالی است: " + filename);
-      await acode.fsOperation(targetUrl + "/" + filename).writeFile(data);
+    if (!manifest || manifest.architecture !== "aarch64" || !Array.isArray(manifest.packages) || !manifest.packages.length) {
+      throw new Error("packages.json is invalid or contains no aarch64 packages.");
     }
-    return { directory: "/public/avr-forge-toolchain", packages: packageFiles };
+
+    const packageFiles = Array.from(new Set(manifest.packages));
+    const copied = [];
+    for (const filename of packageFiles) {
+      if (typeof filename !== "string" || !/^[a-zA-Z0-9._+~-]+\.apk$/.test(filename)) {
+        throw new Error("Invalid APK filename in packages.json: " + String(filename));
+      }
+      const fileResponse = await fetch(assetBase + encodeURIComponent(filename));
+      if (!fileResponse.ok) throw new Error("Cannot read APK " + filename + " (HTTP " + fileResponse.status + ").");
+      const data = await fileResponse.arrayBuffer();
+      if (!data || data.byteLength < 100) throw new Error("APK is empty or incomplete: " + filename);
+
+      const destinationUrl = targetUrl.replace(/\/+$/, "") + "/" + filename;
+      const destinationFile = acode.fsOperation(destinationUrl);
+      if (!destinationFile) throw new Error("Acode cannot open destination file: " + destinationUrl);
+      await destinationFile.writeFile(data);
+      const stat = await destinationFile.stat();
+      if (!stat || Number(stat.size) !== data.byteLength) {
+        throw new Error("Copy verification failed for " + filename + "; expected " + data.byteLength + " bytes.");
+      }
+      copied.push({ name: filename, bytes: data.byteLength });
+    }
+    return { directory: targetUrl, packages: copied };
   }
 
   async function installAvrToolchain() {
@@ -361,17 +386,14 @@
       "This plugin version does not run the compiler inside Acode yet."
     ].join("\n") + "\n");
 
-    notify("AVR Forge", "پروژه ساخته شد؛ نصب ابزارهای کامپایل AVR و make آغاز می‌شود.", "success");
+    notify("AVR Forge", "پروژه ساخته شد؛ فعلاً فقط فایل‌های assets کپی می‌شوند.", "info");
     try {
-      await installAvrToolchain();
-    } catch (installError) {
-      console.error("[AVR Forge] toolchain installation:", installError);
-      notify(
-        "AVR Forge - نصب ابزارها",
-        "پروژه ساخته شد، اما نصب خودکار ابزارها شروع نشد: " +
-          (installError && installError.message ? installError.message : String(installError)),
-        "error"
-      );
+      const copied = await copyBundledToolchainToTerminal();
+      const totalBytes = copied.packages.reduce((sum, item) => sum + item.bytes, 0);
+      notify("AVR Forge - کپی فایل‌ها", copied.packages.length + " فایل کپی و بررسی شد؛ " + totalBytes + " بایت. مقصد: " + copied.directory, "success");
+    } catch (copyError) {
+      console.error("[AVR Forge] asset copy failed:", copyError);
+      notify("AVR Forge - خطای کپی", copyError && copyError.message ? copyError.message : String(copyError), "error");
     }
     await openProjectFolder(projectUrl, folderName);
   }
