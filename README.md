@@ -2,7 +2,7 @@
 
 AVR Forge is an Acode plugin project for creating AVR C firmware workspaces.
 
-## Current status — 0.1.21
+## Current status — 0.1.22
 
 This is an **early project-scaffolding release**, not the complete AVR IDE.
 
@@ -29,7 +29,7 @@ Before packaging the plugin ZIP, place these files in `assets/toolchain/aarch64/
 - `make-4.4.1-r2.apk`
 - `avrdude-8.0-r1.apk`
 
-The `packages.json` file in the same folder is the authoritative list of APK files copied from the plugin. Add every transitive dependency APK filename to its `packages` array and put the corresponding APK in this same assets folder. The installer copies and installs every listed APK using `apk --no-network`; it never contacts Alpine repositories. The five primary packages alone may not satisfy all dependencies.
+The `packages.json` file in the same folder is the authoritative list of APK files copied from the plugin. Add every transitive dependency APK filename to its `packages` array and put the corresponding APK in this same assets folder. The installer copies every listed APK from plugin assets, first runs an offline dependency-resolution simulation, then performs the real installation using `apk --no-network`. It never contacts Alpine repositories. Installation stops if any dependency APK is absent. The five primary packages alone may not satisfy all dependencies.
 
 The current installer supports Alpine `aarch64` only. It does not refresh APK indexes or download packages. It does not bypass APK signature verification. If Alpine reports missing dependencies, matching dependency APKs must also be bundled and added to the installer command. The five primary packages may not be sufficient on a clean Alpine installation.
 ## Install
