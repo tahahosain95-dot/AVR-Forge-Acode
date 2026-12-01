@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "architecture": "aarch64",
+  "packages": [
+    "gcc-avr-14.2.0-r1.apk",
+    "avr-libc-2.2.1-r0.apk",
+    "binutils-avr-2.42-r1.apk",
+    "make-4.4.1-r2.apk",
+    "avrdude-8.0-r1.apk"
+  ]
+}
