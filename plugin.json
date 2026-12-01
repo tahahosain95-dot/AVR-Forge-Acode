@@ -1,7 +1,7 @@
 {
   "id": "com.madarlab.avrforge",
   "name": "AVR Forge for Acode",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "main": "main.js",
   "readme": "README.md",
   "minVersionCode": 958,
@@ -23,6 +23,7 @@
     "assets/toolchain/aarch64/avr-libc-2.2.1-r0.apk",
     "assets/toolchain/aarch64/binutils-avr-2.42-r1.apk",
     "assets/toolchain/aarch64/make-4.4.1-r2.apk",
-    "assets/toolchain/aarch64/avrdude-8.0-r1.apk"
+    "assets/toolchain/aarch64/avrdude-8.0-r1.apk",
+    "assets/toolchain/aarch64/packages.json"
   ]
 }
