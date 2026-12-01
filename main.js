@@ -215,22 +215,28 @@
 
   async function copyBundledToolchainToTerminal() {
     const filesDir = String(await getTerminalFilesDir()).replace(/\/$/, "");
-    // Acode may return either a plain filesystem path or an existing file:// URL.
+    // Acode stores Terminal Public at getFilesDir()/public. Create it when absent.
     const filesDirUrl = filesDir.startsWith("file:") ? filesDir : "file://" + filesDir;
-    const publicUrl = filesDirUrl + "/public";
-    const publicDir = acode.fsOperation(publicUrl);
-    if (!publicDir) throw new Error("مسیر پوشه Public ترمینال Acode قابل دسترسی نیست: " + publicUrl);
+    const rootDir = acode.fsOperation(filesDirUrl);
+    if (!rootDir) throw new Error("مسیر داخلی ترمینال Acode قابل دسترسی نیست: " + filesDirUrl);
+    if (!(await rootDir.exists())) throw new Error("پوشه داخلی ترمینال Acode پیدا نشد: " + filesDirUrl);
+    let publicUrl = filesDirUrl + "/public";
+    let publicDir = acode.fsOperation(publicUrl);
+    if (!publicDir) throw new Error("مسیر Public ترمینال Acode قابل دسترسی نیست: " + publicUrl);
     if (!(await publicDir.exists())) {
-      throw new Error("پوشه Public ترمینال Acode پیدا نشد: " + publicUrl + "؛ ابتدا ترمینال Acode را یک‌بار باز و راه‌اندازی کن.");
+      const createdPublicUrl = await rootDir.createDirectory("public");
+      if (createdPublicUrl) publicUrl = createdPublicUrl;
+      publicDir = acode.fsOperation(publicUrl);
+      if (!publicDir || !(await publicDir.exists())) throw new Error("ساخت پوشه Public ترمینال Acode ناموفق بود: " + publicUrl);
     }
-    let targetUrl = publicUrl + "/avr-forge-toolchain";
+    let targetUrl = publicUrl.replace(/\/$/, "") + "/avr-forge-toolchain";
     let targetDir = acode.fsOperation(targetUrl);
     if (!targetDir) throw new Error("مسیر پوشه ابزارها قابل دسترسی نیست: " + targetUrl);
     if (!(await targetDir.exists())) {
       const createdUrl = await publicDir.createDirectory("avr-forge-toolchain");
       if (createdUrl) targetUrl = createdUrl;
       targetDir = acode.fsOperation(targetUrl);
-      if (!targetDir || !(await targetDir.exists())) throw new Error("ساخت پوشه ابزارهای AVR در Public ناموفق بود: " + targetUrl);
+      if (!targetDir || !(await targetDir.exists())) throw new Error("ساخت پوشه ابزارهای AVR ناموفق بود: " + targetUrl);
     }
     const assetBase = pluginBaseUrl + "assets/toolchain/aarch64/";
     const response = await fetch(assetBase + "packages.json");
