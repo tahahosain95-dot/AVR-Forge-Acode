@@ -1,4 +1,4 @@
-/* AVR Forge for Acode 0.1.20
+/* AVR Forge for Acode 0.1.21
  * Command Palette entry is registered independently from the optional sidebar app.
  */
 (function () {
@@ -87,7 +87,7 @@
       '<hr>',
       '<p>ساخت پروژه، انتخاب میکروکنترلر و ایجاد فایل‌های C و Makefile فعال است.</p>',
       '<p>پس از ساخت پروژه، بسته‌های AVR همراه پلاگین به‌صورت آفلاین در Alpine نصب می‌شوند.</p>',
-      '<small>نسخه 0.1.20</small>',
+      '<small>نسخه 0.1.21</small>',
       '</div>'
     ].join("");
   }
@@ -218,28 +218,24 @@
     const publicUrl = "file://" + String(filesDir).replace(/\/$/, "") + "/public";
     const targetUrl = publicUrl + "/avr-forge-toolchain";
     const publicDir = acode.fsOperation(publicUrl);
-    if (!(await publicDir.exists())) {
-      throw new Error("پوشه Public ترمینال Acode پیدا نشد. ابتدا ترمینال Alpine را یک‌بار باز کن.");
-    }
+    if (!(await publicDir.exists())) throw new Error("پوشه Public ترمینال Acode پیدا نشد.");
     const targetDir = acode.fsOperation(targetUrl);
     if (!(await targetDir.exists())) await publicDir.createDirectory("avr-forge-toolchain");
-
-    const packageFiles = [
-      "gcc-avr-14.2.0-r1.apk",
-      "avr-libc-2.2.1-r0.apk",
-      "binutils-avr-2.42-r1.apk",
-      "make-4.4.1-r2.apk",
-      "avrdude-8.0-r1.apk"
-    ];
     const assetBase = pluginBaseUrl + "assets/toolchain/aarch64/";
+    const response = await fetch(assetBase + "packages.json");
+    if (!response.ok) throw new Error("فهرست بسته‌های آفلاین packages.json در assets افزونه پیدا نشد.");
+    const manifest = await response.json();
+    if (!manifest || !Array.isArray(manifest.packages) || !manifest.packages.length) throw new Error("فهرست packages.json خالی یا نامعتبر است.");
+    const packageFiles = Array.from(new Set(manifest.packages));
     for (const filename of packageFiles) {
-      const response = await fetch(assetBase + filename);
-      if (!response.ok) throw new Error("فایل داخل ZIP پلاگین پیدا نشد: assets/toolchain/aarch64/" + filename);
-      const data = await response.arrayBuffer();
-      if (!data || data.byteLength < 100) throw new Error("فایل بسته ناقص یا خالی است: " + filename);
+      if (typeof filename !== "string" || !/^[a-zA-Z0-9._+~-]+\.apk$/.test(filename)) throw new Error("نام APK نامعتبر: " + String(filename));
+      const fileResponse = await fetch(assetBase + filename);
+      if (!fileResponse.ok) throw new Error("APK در assets افزونه پیدا نشد: " + filename);
+      const data = await fileResponse.arrayBuffer();
+      if (!data || data.byteLength < 100) throw new Error("APK ناقص یا خالی است: " + filename);
       await acode.fsOperation(targetUrl + "/" + filename).writeFile(data);
     }
-    return "/public/avr-forge-toolchain";
+    return { directory: "/public/avr-forge-toolchain", packages: packageFiles };
   }
 
   async function installAvrToolchain() {
@@ -248,7 +244,8 @@
       throw new Error("API ترمینال Acode در دسترس نیست؛ ترمینال داخلی را فعال یا به‌روزرسانی کن.");
     }
     notify("AVR Forge", "در حال آماده‌سازی بسته‌های آفلاین همراه پلاگین...", "info");
-    const packageDir = await copyBundledToolchainToTerminal();
+    const bundled = await copyBundledToolchainToTerminal();
+    const packageDir = bundled.directory;
     const terminalInstance = await terminalApi.createServer({ name: "AVR Offline Toolchain" });
     if (!terminalInstance || !terminalInstance.id) throw new Error("ترمینال Alpine ایجاد نشد.");
 
@@ -256,27 +253,20 @@
       'set -o pipefail',
       'LOG="$HOME/avr-forge-setup.log"',
       'APK_DIR="' + packageDir + '"',
-      'mkdir -p "$HOME/.cache/avr-forge"',
       '{',
-      'echo "AVR Forge offline toolchain setup v0.1.20"',
+      'echo "AVR Forge offline toolchain setup v0.1.21"',
       'echo "Architecture: $(apk --print-arch 2>/dev/null || uname -m)"',
-      'echo "Package directory: $APK_DIR"',
-      'if [ "$(apk --print-arch 2>/dev/null)" != "aarch64" ]; then echo "ERROR: This bundled toolchain is for aarch64 only."; exit 10; fi',
-      'MISSING_FILES=0',
-      'for f in gcc-avr-14.2.0-r1.apk avr-libc-2.2.1-r0.apk binutils-avr-2.42-r1.apk make-4.4.1-r2.apk avrdude-8.0-r1.apk; do if [ -s "$APK_DIR/$f" ]; then echo "[OK] $f"; else echo "[MISSING] $APK_DIR/$f"; MISSING_FILES=1; fi; done',
-      'if [ "$MISSING_FILES" -ne 0 ]; then echo "ERROR: Put all five ARM64 APK files in assets/toolchain/aarch64/ inside the plugin ZIP, then reinstall/update the plugin."; exit 11; fi',
-      'echo "Installing local APK files without network access..."',
-      'apk --no-network add "$APK_DIR/gcc-avr-14.2.0-r1.apk" "$APK_DIR/avr-libc-2.2.1-r0.apk" "$APK_DIR/binutils-avr-2.42-r1.apk" "$APK_DIR/make-4.4.1-r2.apk" "$APK_DIR/avrdude-8.0-r1.apk" || { rc=$?; echo "ERROR: Offline APK installation failed (exit $rc). Dependency APKs may also need to be bundled."; exit "$rc"; }',
-      'echo "Verifying commands..."',
+      'if [ "$(apk --print-arch 2>/dev/null)" != "aarch64" ]; then echo "ERROR: ARM64 aarch64 is required."; exit 10; fi',
+      'APK_COUNT=0',
+      'for f in "$APK_DIR"/*.apk; do [ -f "$f" ] || continue; [ -s "$f" ] || { echo "[INVALID] $f"; exit 11; }; echo "[ASSET] $(basename "$f")"; APK_COUNT=$((APK_COUNT + 1)); done',
+      'if [ "$APK_COUNT" -eq 0 ]; then echo "ERROR: No APK files copied from plugin assets."; exit 11; fi',
+      'echo "Installing packages and dependencies exclusively from plugin assets; network disabled."',
+      'apk --no-network add "$APK_DIR"/*.apk || { rc=$?; echo "ERROR: Offline installation failed ($rc). Add every missing dependency APK to assets/toolchain/aarch64 and packages.json."; exit "$rc"; }',
       'VERIFY=0',
-      'for c in avr-gcc avr-objcopy avr-objdump avr-size avr-nm avr-as avr-ld make avrdude; do if command -v "$c" >/dev/null 2>&1; then echo "[OK] $c: $(command -v "$c")"; else echo "[MISSING] $c"; VERIFY=1; fi; done',
-      'if [ "$VERIFY" -ne 0 ]; then echo "RESULT: FAILED - installed packages but commands are missing."; exit 12; fi',
-      'echo "RESULT: SUCCESS - AVR tools installed from local files. No network was used."',
-      'echo "avr-gcc: $(avr-gcc --version | head -n 1)"',
-      'echo "make: $(make --version | head -n 1)"',
-      'echo "avrdude: $(avrdude --version 2>&1 | head -n 1)"',
-      'echo "Setup finished. Log: $LOG"',
-      'echo "Press Enter to close this setup output."',
+      'for c in avr-gcc avr-objcopy avr-objdump avr-size avr-nm avr-as avr-ld make avrdude; do if command -v "$c" >/dev/null 2>&1; then echo "[OK] $c"; else echo "[MISSING] $c"; VERIFY=1; fi; done',
+      'if [ "$VERIFY" -ne 0 ]; then echo "RESULT: FAILED - commands missing."; exit 12; fi',
+      'echo "RESULT: SUCCESS - tools installed from bundled APKs only."',
+      'echo "Press Enter to close."',
       'read -r AVR_FORGE_PAUSE',
       '} 2>&1 | tee "$LOG"'
     ].join("\n");
