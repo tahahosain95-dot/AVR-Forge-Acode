@@ -1,4 +1,4 @@
-/* AVR Forge for Acode 0.1.21
+/* AVR Forge for Acode 0.1.22
  * Command Palette entry is registered independently from the optional sidebar app.
  */
 (function () {
@@ -87,7 +87,7 @@
       '<hr>',
       '<p>ساخت پروژه، انتخاب میکروکنترلر و ایجاد فایل‌های C و Makefile فعال است.</p>',
       '<p>پس از ساخت پروژه، بسته‌های AVR همراه پلاگین به‌صورت آفلاین در Alpine نصب می‌شوند.</p>',
-      '<small>نسخه 0.1.21</small>',
+      '<small>نسخه 0.1.22</small>',
       '</div>'
     ].join("");
   }
@@ -243,7 +243,8 @@
     if (!terminalApi || typeof terminalApi.createServer !== "function" || typeof terminalApi.write !== "function") {
       throw new Error("API ترمینال Acode در دسترس نیست؛ ترمینال داخلی را فعال یا به‌روزرسانی کن.");
     }
-    notify("AVR Forge", "در حال آماده‌سازی بسته‌های آفلاین همراه پلاگین...", "info");
+
+    notify("AVR Forge", "در حال کپی و بررسی تمام بسته‌های همراه افزونه...", "info");
     const bundled = await copyBundledToolchainToTerminal();
     const packageDir = bundled.directory;
     const terminalInstance = await terminalApi.createServer({ name: "AVR Offline Toolchain" });
@@ -254,24 +255,33 @@
       'LOG="$HOME/avr-forge-setup.log"',
       'APK_DIR="' + packageDir + '"',
       '{',
-      'echo "AVR Forge offline toolchain setup v0.1.21"',
+      'echo "AVR Forge offline toolchain setup v0.1.22"',
       'echo "Architecture: $(apk --print-arch 2>/dev/null || uname -m)"',
+      'echo "APK source: plugin assets only"',
       'if [ "$(apk --print-arch 2>/dev/null)" != "aarch64" ]; then echo "ERROR: ARM64 aarch64 is required."; exit 10; fi',
-      'APK_COUNT=0',
-      'for f in "$APK_DIR"/*.apk; do [ -f "$f" ] || continue; [ -s "$f" ] || { echo "[INVALID] $f"; exit 11; }; echo "[ASSET] $(basename "$f")"; APK_COUNT=$((APK_COUNT + 1)); done',
-      'if [ "$APK_COUNT" -eq 0 ]; then echo "ERROR: No APK files copied from plugin assets."; exit 11; fi',
-      'echo "Installing packages and dependencies exclusively from plugin assets; network disabled."',
-      'apk --no-network add "$APK_DIR"/*.apk || { rc=$?; echo "ERROR: Offline installation failed ($rc). Add every missing dependency APK to assets/toolchain/aarch64 and packages.json."; exit "$rc"; }',
+      'set -- "$APK_DIR"/*.apk',
+      'if [ ! -f "$1" ]; then echo "ERROR: No APK files found in plugin assets."; exit 11; fi',
+      'for f in "$@"; do [ -s "$f" ] || { echo "[INVALID] $f"; exit 11; }; echo "[ASSET] $(basename "$f")"; done',
+      'echo "STEP 1/3: Simulating offline dependency resolution using bundled APK files..."',
+      'apk --no-network add --simulate "$@" || { rc=$?; echo "ERROR: Offline dependency check failed (exit $rc). One or more dependency APKs are missing from plugin assets/toolchain/aarch64/packages.json."; exit "$rc"; }',
+      'echo "STEP 2/3: Installing AVR toolchain and every bundled dependency. Network is disabled..."',
+      'apk --no-network add "$@" || { rc=$?; echo "ERROR: Offline installation failed (exit $rc). No repository or network fallback is permitted."; exit "$rc"; }',
+      'echo "STEP 3/3: Verifying installed packages and executable tools..."',
       'VERIFY=0',
-      'for c in avr-gcc avr-objcopy avr-objdump avr-size avr-nm avr-as avr-ld make avrdude; do if command -v "$c" >/dev/null 2>&1; then echo "[OK] $c"; else echo "[MISSING] $c"; VERIFY=1; fi; done',
-      'if [ "$VERIFY" -ne 0 ]; then echo "RESULT: FAILED - commands missing."; exit 12; fi',
-      'echo "RESULT: SUCCESS - tools installed from bundled APKs only."',
+      'for c in avr-gcc avr-objcopy avr-objdump avr-size avr-nm avr-as avr-ld make avrdude; do if command -v "$c" >/dev/null 2>&1; then echo "[OK] $c: $(command -v "$c")"; else echo "[MISSING] $c"; VERIFY=1; fi; done',
+      'if [ "$VERIFY" -ne 0 ]; then echo "RESULT: FAILED - installation completed but required commands are missing."; exit 12; fi',
+      'echo "avr-gcc: $(avr-gcc --version | head -n 1)"',
+      'echo "make: $(make --version | head -n 1)"',
+      'echo "avrdude: $(avrdude --version 2>&1 | head -n 1)"',
+      'echo "RESULT: SUCCESS - real installation and verification completed from plugin assets only."',
+      'echo "Log: $LOG"',
       'echo "Press Enter to close."',
       'read -r AVR_FORGE_PAUSE',
       '} 2>&1 | tee "$LOG"'
-    ].join("\n");
-    terminalApi.write(terminalInstance.id, command + "\r");
-    notify("AVR Forge", "بسته‌های داخل ZIP به Public ترمینال منتقل شدند و نصب آفلاین آغاز شد.", "info");
+    ].join("\\n");
+
+    terminalApi.write(terminalInstance.id, command + "\\r");
+    notify("AVR Forge", "بررسی وابستگی‌ها و نصب واقعی آفلاین آغاز شد؛ هیچ مخزنی استفاده نمی‌شود.", "info");
     return true;
   }
 
